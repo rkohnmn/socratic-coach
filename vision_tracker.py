@@ -2922,8 +2922,9 @@ def cmd_list_cameras(args) -> int:
     limit = max(1, args.probe_limit)
     tracker = VisionTracker(roi=ROIRect(0, 0, 0, 0), camera_index=args.camera,
                             width=args.width, height=args.height)
-    print(f"\n{_c(f'Probing camera indexes 0-{limit - 1} '
-                   f'(each in its own child process, ~2 s) ...', C.BOLD)}")
+    _probing_msg = _c(f'Probing camera indexes 0-{limit - 1} '
+                      f'(each in its own child process, ~2 s) ...', C.BOLD)
+    print(f"\n{_probing_msg}")
 
     def _progress(index: int) -> None:
         print(f"{_c(_ts(), C.GREY)} {_c('  ..', C.CYAN)} index {index}",
