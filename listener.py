@@ -601,12 +601,10 @@ class TurnDetector:
             self.bursts_discarded += 1
             LOG.info("burst discarded (voiced %.2fs < %.2fs, buffered %.2fs, "
                      "reason=%s)", voiced_s, MIN_SPEECH_S, total_s, reason)
-            print(
-                f"\r{_c('-- burst discarded (voiced '
-                       f'{voiced_s:.2f}s < {MIN_SPEECH_S:.1f}s)' + ' ' * 20,
-                       C.GREY)}",
-                end="", flush=True,
-            )
+            _burst_msg = _c('-- burst discarded (voiced '
+                            f'{voiced_s:.2f}s < {MIN_SPEECH_S:.1f}s)' + ' ' * 20,
+                            C.GREY)
+            print(f"\r{_burst_msg}", end="", flush=True)
             return
         self._seq += 1
         self.utterances_emitted += 1
@@ -924,8 +922,9 @@ class ListenerEngine(TurnDetector):
         header = (f"[TRANSCRIPTION ({utt.transcribe_ms} ms)] "
                   f"audio {utt.audio_s:.2f}s")
         print(f"\r{' ' * 100}\r", end="")
+        _quoted_text = f'"{utt.text}"'
         print(f"{_c(stamp, C.GREY)} {_c(header, C.MAGENTA + C.BOLD)}: "
-              f"{_c('\"' + utt.text + '\"', C.BOLD)}", flush=True)
+              f"{_c(_quoted_text, C.BOLD)}", flush=True)
 
     # ------------------------------------------------------- public API (P3)
     def get_latest_utterance(self, timeout: float | None = None):
