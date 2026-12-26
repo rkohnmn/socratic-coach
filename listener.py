@@ -716,6 +716,8 @@ class ListenerEngine(TurnDetector):
         self._level_lock = threading.Lock()
 
         self._latest: Utterance | None = None
+        self._pending: deque = deque()
+        self._consumed_seq = 0
         self._latest_cond = threading.Condition()
         self._seq_counter = 0
 
@@ -907,6 +909,7 @@ class ListenerEngine(TurnDetector):
                 )
                 self._transcript.append(utt)
                 self._prune_transcript_locked()
+                self._pending.append(utt)
                 self._latest = utt
             with self._latest_cond:
                 self._latest_cond.notify_all()
@@ -937,9 +940,11 @@ class ListenerEngine(TurnDetector):
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._latest_cond:
             while True:
-                if self._latest is not None and self._latest.seq > self._consumed_seq:
-                    self._consumed_seq = self._latest.seq
-                    return self._latest
+                if self._pending:
+                    utt = self._pending.popleft()
+                    self._consumed_seq = utt.seq
+                    self._latest = utt
+                    return utt
                 if self.stop_event.is_set():
                     return None
                 remaining = None
@@ -948,8 +953,6 @@ class ListenerEngine(TurnDetector):
                     if remaining <= 0:
                         return None
                 self._latest_cond.wait(timeout=remaining)
-
-    _consumed_seq = 0
 
     def iter_utterances(self):
         """Async-friendly generator: yields Utterance objects as they close.

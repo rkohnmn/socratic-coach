@@ -578,7 +578,7 @@ html[data-state="idle"] .pill__dot { opacity: 0.45; }
     </button>
     <button class="btn" id="btnSkip" type="button"
             title="Dismiss the current question banner">
-      Dismiss<span class="btn__key">D</span>
+      Dismiss<span class="btn__key">Esc</span>
     </button>
     <button class="btn" id="btnClear" type="button" title="Clear the feed">
       Clear feed<span class="btn__key">C</span>
@@ -589,7 +589,7 @@ html[data-state="idle"] .pill__dot { opacity: 0.45; }
     </button>
     <span class="ctrl__spacer"></span>
     <span class="ctrl__hint" id="ctrlHint">
-      Space&nbsp;pause&nbsp;&middot;&nbsp;A&nbsp;ask&nbsp;&middot;&nbsp;D&nbsp;dismiss&nbsp;&middot;&nbsp;S&nbsp;stop
+      Space&nbsp;acknowledge&nbsp;&middot;&nbsp;M&nbsp;mute&nbsp;&middot;&nbsp;Esc&nbsp;dismiss&nbsp;&middot;&nbsp;F&nbsp;fullscreen
     </span>
   </footer>
 </div>
@@ -600,7 +600,7 @@ html[data-state="idle"] .pill__dot { opacity: 0.45; }
    SocraticCoach HUD client - vanilla ES2020, zero dependencies.
 
    Transport : EventSource('/events') - SSE snapshot + deltas, 20 Hz telemetry.
-   Commands  : POST /api/action {action:'ask'|'mute'|'unmute'|'dismiss'|...}
+   Commands  : POST /api/action {action:'ask'|'toggle_mute'|'dismiss'|'acknowledge'|'stop'}
    Safety    : textContent only, never innerHTML - transcript text originates
                from a microphone and must never be parsed as markup.
    Honesty   : DESIGN.md 10 - if the microphone reports no energy the meter is
@@ -634,7 +634,7 @@ const els = {
 const LEVEL_BARS = 64;          // must match webui.LEVEL_BARS
 const MAX_LINES = 300;          // DOM cap; the server retains 500 for late joins
 const HIST_MS = 60000;          // DESIGN.md 7.3 - older lines recede
-const ALERT_MS = 2000;          // DESIGN.md 7.1 - question banner auto-dismiss
+const ALERT_MS = 0;             // DESIGN.md 7.1 - stay until acknowledge/dismiss
 const EM = '\u2014';
 
 const view = {
@@ -699,8 +699,6 @@ function applyState(state, note) {
   setBtnLabel(els.btnMute, view.muted ? 'Resume mic' : 'Pause mic');
   if (els.btnMute) els.btnMute.setAttribute('aria-pressed',
     view.muted ? 'true' : 'false');
-  // the alert is the student's own question; drop the banner if we resumed
-  if (state !== 'speaking' && state !== 'thinking') hideAlert(7000);
 }
 
 function setConn(live) {
@@ -777,6 +775,20 @@ function clearFeed() {
   put(els.feedCount, '0 lines');
 }
 
+function clearErrors() {
+  while (els.errbox.firstChild) els.errbox.removeChild(els.errbox.firstChild);
+  els.errbox.setAttribute('data-show', '0');
+}
+
+function toggleFullscreen() {
+  const root = document.documentElement;
+  if (!document.fullscreenElement) {
+    if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+  } else if (document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
 /* ---- question alert (DESIGN.md 7.1 / 8) -------------------------------- */
 function showQuestion(q) {
   if (!q || !q.text) return;
@@ -788,13 +800,15 @@ function showQuestion(q) {
   const bits = [];
   if (q.latency_ms) bits.push(`llm ${msText(q.latency_ms)}`);
   if (q.tier) bits.push(`voice ${q.tier}`);
-  bits.push('auto-dismiss 2s');
+  bits.push('Space acknowledge \u00b7 Esc dismiss');
   put(els.alertFoot, bits.join('  \u00b7  '));
 
   put(els.liveAlert, `Student question: ${q.text}`);
   window.clearTimeout(view.alertTimer);
-  view.alertTimer = window.setTimeout(() => hideAlert('dismissed'),
-                                      ALERT_MS);
+  if (ALERT_MS > 0) {
+    view.alertTimer = window.setTimeout(() => hideAlert('dismissed'),
+                                        ALERT_MS);
+  }
 }
 
 function hideAlert(reason) {
@@ -1015,10 +1029,15 @@ function handle(msg) {
       applyMetrics(d.metrics);
       applyCounters(d.counters);
       applyTelemetry(d.telemetry);
+      // Late-join snapshots are authoritative: replace local history so an
+      // SSE reconnect cannot duplicate every transcript line and error.
+      clearFeed();
+      clearErrors();
       if (Array.isArray(d.transcript)) d.transcript.forEach(addLine);
       if (Array.isArray(d.errors)) d.errors.forEach((e) => addError(e.text));
       if (d.board) applyBoard(d.board);
       if (d.question) showQuestion(d.question);
+      else hideAlert('resolved');
       setLevels(d.levels, d.levels_available, d.floor);
       break;
     case 'state':
@@ -1136,11 +1155,14 @@ function bindControls() {
 
     const k = ev.key.toLowerCase();
     if (k === 'a') { send('ask'); ev.preventDefault(); }
-    else if (k === 'm' || ev.code === 'Space') {
+    else if (k === 'm') {
       send('toggle_mute'); ev.preventDefault();
-    } else if (k === 'd') {
+    } else if (ev.code === 'Space') {
+      hideAlert('acknowledged'); send('acknowledge'); ev.preventDefault();
+    } else if (k === 'd' || k === 'escape') {
       hideAlert('dismissed'); send('dismiss'); ev.preventDefault();
     } else if (k === 'c') { clearFeed(); ev.preventDefault(); }
+    else if (k === 'f') { toggleFullscreen(); ev.preventDefault(); }
     else if (k === 's') {
       if (window.confirm('End the Socratic session and print the summary?')) {
         send('stop');
