@@ -830,9 +830,13 @@ class Orchestrator:
             self.ollama.ensure_ready()
         else:
             log_warn("--no-llm: running in listen-only mode (no questions).")
-        self.speaker = Speaker(preferred=self.args.tts, voice=self.args.voice,
-                               tts_threads=self.args.tts_threads)
-        self.speaker.initialise()
+        if self.args.no_llm:
+            # Listen-only sessions never speak, so TTS must not be required.
+            self.speaker = None
+        else:
+            self.speaker = Speaker(preferred=self.args.tts, voice=self.args.voice,
+                                   tts_threads=self.args.tts_threads)
+            self.speaker.initialise()
 
         log_info("Starting Phase 2 listener engine (mic + FSM + STT) ...")
         self.engine = ListenerEngine(
@@ -1014,6 +1018,12 @@ class Orchestrator:
             log_info("HUD: question banner dismissed.")
             return False
 
+        if action == "acknowledge":
+            if self.web is not None:
+                self.web.resolve_question("acknowledged")
+            log_info("HUD: question acknowledged.")
+            return False
+
         if action == "ask":
             self._hud_force_ask()
             return False
@@ -1113,7 +1123,7 @@ class Orchestrator:
 
         self.bus.publish(EV_STUDENT, text=question, tier=self.speaker.tier)
         self._flush_mic_pipeline()   # residual frames from synthesis start-up
-        t_speak = time.perf_counter()
+        t_speak = time.monotonic()
         try:
             speak_info = self.speaker.speak(question)
         except Exception as exc:
@@ -1155,7 +1165,7 @@ class Orchestrator:
                     continue          # stale tail from around our own playback
                 self._turns_seen += 1
 
-                stt_ms = int((time.perf_counter() - utt.finished_at) * 1000)
+                stt_ms = int((time.monotonic() - utt.finished_at) * 1000)
                 self.bus.publish(EV_TEACHER, utt=utt)
 
                 if self.args.no_llm:

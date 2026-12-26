@@ -15,7 +15,7 @@ Design contract enforced here and in hud.html:
 
 Transport (must match hud.html exactly):
   GET  /events       SSE, default 'message' events, {"kind":...,"data":...}
-  POST /api/action   {"action": "ask"|"toggle_mute"|"dismiss"|"stop"}
+  POST /api/action   {"action": "ask"|"toggle_mute"|"dismiss"|"acknowledge"|"stop"}
 
 Usage
 -----
@@ -62,7 +62,7 @@ CLIENT_QUEUE = 256              # per-client SSE backlog before the client is dr
 TELEMETRY_PERIOD_S = 2.0
 SMI_TIMEOUT_S = 6.0             # nvidia-smi stalls seconds when the GPU is saturated
 SSE_HEARTBEAT_S = 15.0
-ACTIONS = ("ask", "toggle_mute", "dismiss", "stop")
+ACTIONS = ("ask", "toggle_mute", "dismiss", "acknowledge", "stop")
 
 
 # ---------------------------------------------------------------------------
@@ -603,7 +603,7 @@ class WebBridge:
                 if remaining <= 0:
                     return None
                 self._action_cv.wait(min(0.1, remaining))
-            for name in ("stop", "ask", "dismiss", "toggle_mute"):
+            for name in ("stop", "ask", "dismiss", "acknowledge", "toggle_mute"):
                 if self._actions.get(name):
                     self._actions[name] -= 1
                     if not self._actions[name]:
@@ -703,6 +703,23 @@ class HudHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _drain_body(self) -> None:
+        """Consume a bounded request body so keep-alive stays aligned."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self.close_connection = True
+            return
+        if n <= 0:
+            return
+        if n > 65536:
+            self.close_connection = True
+            return
+        try:
+            self.rfile.read(n)
+        except OSError:
+            self.close_connection = True
+
     def _read_json(self) -> dict | None:
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -756,6 +773,9 @@ class HudHandler(BaseHTTPRequestHandler):
             return
         route = self._route(self.path)
         if route not in ("/api/board", "/api/action"):
+            # Drain the body so HTTP/1.1 keep-alive cannot parse leftover
+            # JSON as the next request on this connection.
+            self._drain_body()
             self._send_json({"ok": False, "error": "unknown endpoint"}, 404)
             return
         # text/plain is a cross-origin simple request: never parse it as JSON.
@@ -769,6 +789,7 @@ class HudHandler(BaseHTTPRequestHandler):
             return
         payload = self._read_json()
         if payload is None:
+            self.close_connection = True
             self._send_json({"ok": False, "error": "expected a JSON object"}, 400)
             return
         action = payload.get("action", "")
@@ -786,6 +807,7 @@ class HudHandler(BaseHTTPRequestHandler):
         """
         payload = self._read_json()
         if not isinstance(payload, dict):
+            self.close_connection = True
             self._send_json({"ok": False, "error": "board payload must be an object"}, 400)
             return
         board = {
@@ -1080,7 +1102,7 @@ def selftest() -> int:
     for name in ACTIONS:
         bridge.push_action(name)
     seen = {bridge.wait_action(timeout=0.01) for _ in range(len(ACTIONS))}
-    check("all four actions survive the round trip", seen == set(ACTIONS), seen)
+    check("all HUD actions survive the round trip", seen == set(ACTIONS), seen)
     check("unknown action is rejected",
           _raises(lambda: bridge.push_action("sudo")))
     check("queue is empty afterwards", bridge.wait_action(timeout=0.0) is None)
@@ -1149,6 +1171,16 @@ def run_demo(host: str = HUD_HOST, port: int = HUD_PORT,
             if action == "stop":
                 log_info("demo stop requested from the HUD")
                 break
+            if action == "toggle_mute":
+                muted = bridge.snapshot()["state"] == "muted"
+                bridge.set_state("listening" if muted else "muted",
+                                 "demo mute" if not muted else "")
+                log_info("demo mute toggled from the HUD")
+                continue
+            if action in ("dismiss", "acknowledge"):
+                bridge.resolve_question(action)
+                log_info(f"demo action from the HUD: {action}")
+                continue
             if action:
                 log_info(f"demo action from the HUD: {action}")
 
@@ -1164,9 +1196,10 @@ def run_demo(host: str = HUD_HOST, port: int = HUD_PORT,
                                 latency_ms=610, tier="kokoro")
             bridge.set_state("speaking")
             time.sleep(2.0)
-            bridge.resolve_question("demo playback finished")
             bridge.record_cycle(stt_ms=240, llm_ms=610, tts_ms=180,
                                 total_ms=1340)
+            # Keep the question visible until the teacher acknowledges or
+            # dismisses it (DESIGN.md 7.1 / README shortcut map).
             bridge.set_state("listening")
             idx += 1
         return 0

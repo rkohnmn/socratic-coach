@@ -2756,6 +2756,7 @@ def parse_args(argv=None) -> argparse.Namespace:
             "  python vision_tracker.py --list-cameras      find camera indexes\n"
             "  python vision_tracker.py --camera 1 --fps 2 --duration 120\n"
             "  python vision_tracker.py --from-image b.png  offline OCR test\n"
+            "  python vision_tracker.py --web-publish     push boards to the HUD\n"
             "\n"
             "exit codes: 0 clean stop | 1 fatal error | 2 no OCR engine | "
             "130 Ctrl+C\n"),
@@ -2803,6 +2804,15 @@ def parse_args(argv=None) -> argparse.Namespace:
                         help="debug logging to logs/vision.log")
     parser.add_argument("--json", action="store_true", dest="as_json",
                         help="print board snapshots as JSON lines")
+    parser.add_argument("--web-publish", action="store_true",
+                        help="push each settled board to the HUD "
+                             "(python main.py --web-ui) on --web-port")
+    parser.add_argument("--web-host", default=WEB_HOST_DEFAULT,
+                        help=f"HUD host for --web-publish (default: "
+                             f"{WEB_HOST_DEFAULT}; loopback only)")
+    parser.add_argument("--web-port", type=int, default=WEB_PORT_DEFAULT,
+                        help=f"HUD port for --web-publish (default: "
+                             f"{WEB_PORT_DEFAULT})")
 
     mode = parser.add_argument_group("diagnostic modes (no live capture)")
     mode.add_argument("--check", action="store_true",
@@ -3161,7 +3171,8 @@ def main(argv=None) -> int:
         stabilize_s=args.stabilize, max_dwell_s=args.max_dwell,
         width=args.width, height=args.height, gui=args.gui,
         save_frames=args.save_frames, cv_threads=args.cv_threads,
-        verbose=args.verbose)
+        verbose=args.verbose, web_publish=args.web_publish,
+        web_host=args.web_host, web_port=args.web_port)
     tracker.dashboard = not args.gui and not args.as_json
 
     # Ctrl+C must tear the camera down. Turning the signal into a flag (rather
