@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install import-time test dependencies
+        run: python3 -m pip install --disable-pip-version-check numpy requests
       - name: Python stdlib self-test
         run: python3 webui.py --selftest
       - name: HTTP security regression tests
